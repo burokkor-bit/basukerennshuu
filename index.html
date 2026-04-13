@@ -1,0 +1,1069 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>🏀 バスケ練習記録</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Segoe UI', sans-serif; }
+    .chart-scroll::-webkit-scrollbar { height: 6px; }
+    .chart-scroll::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 3px; }
+    .chart-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+    input[type="tel"], input[type="text"], input[type="date"], select, textarea {
+      -webkit-appearance: none; appearance: none;
+    }
+    @keyframes toastIn {
+      from { opacity: 0; transform: translate(-50%, -16px); }
+      to   { opacity: 1; transform: translate(-50%, 0); }
+    }
+    .toast-anim { animation: toastIn 0.25s ease-out; }
+    details > summary { list-style: none; }
+    details > summary::-webkit-details-marker { display: none; }
+  </style>
+</head>
+<body class="bg-slate-100 min-h-screen">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+    /* ═══════════════════════════════════════════════
+       カラーパレット（メンバーごとに自動割り当て）
+    ═══════════════════════════════════════════════ */
+    const COLORS = [
+      '#f97316','#3b82f6','#22c55e','#a855f7',
+      '#ef4444','#06b6d4','#eab308','#ec4899',
+      '#14b8a6','#8b5cf6','#f43f5e','#84cc16',
+    ];
+
+    const genId = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+
+    /* ═══════════════════════════════════════════════
+       API レイヤー（GAS への GET リクエスト）
+    ═══════════════════════════════════════════════ */
+    const callGas = async (gasUrl, action, payload = null) => {
+      let url = `${gasUrl}?action=${encodeURIComponent(action)}&_t=${Date.now()}`;
+      if (payload) url += `&payload=${encodeURIComponent(JSON.stringify(payload))}`;
+      const res = await fetch(url, { redirect: 'follow' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      let json;
+      try { json = JSON.parse(text); } catch { throw new Error('レスポンス解析失敗: ' + text.slice(0,80)); }
+      if (!json.success) throw new Error(json.error || '不明なエラー');
+      return json.data;
+    };
+
+    /* ═══════════════════════════════════════════════
+       紙吹雪エフェクト
+    ═══════════════════════════════════════════════ */
+    const fireConfetti = () => {
+      const end = Date.now() + 3200;
+      const colors = ['#f97316','#3b82f6','#22c55e','#fbbf24','#ef4444','#a855f7'];
+      const burst = () => {
+        confetti({ particleCount: 6, angle: 60,  spread: 60, origin: {x:0},   colors });
+        confetti({ particleCount: 6, angle: 120, spread: 60, origin: {x:1},   colors });
+        if (Date.now() < end) requestAnimationFrame(burst);
+      };
+      burst();
+    };
+
+    /* ═══════════════════════════════════════════════
+       ストップウォッチ
+    ═══════════════════════════════════════════════ */
+    const Stopwatch = ({ onTimeSet }) => {
+      const [display, setDisplay] = useState(0);
+      const [running, setRunning] = useState(false);
+      const timerRef  = useRef(null);
+      const startRef  = useRef(0);
+      const accRef    = useRef(0);
+
+      const start = () => {
+        startRef.current = Date.now();
+        timerRef.current = setInterval(() => {
+          setDisplay(accRef.current + Date.now() - startRef.current);
+        }, 50);
+        setRunning(true);
+      };
+
+      const stop = () => {
+        clearInterval(timerRef.current);
+        accRef.current += Date.now() - startRef.current;
+        setRunning(false);
+      };
+
+      const reset = () => {
+        clearInterval(timerRef.current);
+        accRef.current = 0;
+        setDisplay(0);
+        setRunning(false);
+      };
+
+      useEffect(() => () => clearInterval(timerRef.current), []);
+
+      const fmt = (ms) => {
+        const m  = Math.floor(ms / 60000);
+        const s  = Math.floor((ms % 60000) / 1000);
+        const cs = Math.floor((ms % 1000) / 10);
+        return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}.${String(cs).padStart(2,'0')}`;
+      };
+
+      const handleSet = () => {
+        const secs = (display / 1000).toFixed(2);
+        onTimeSet(secs);
+      };
+
+      return (
+        <div className="bg-gray-900 rounded-2xl p-5 shadow-xl">
+          <p className="text-center text-gray-500 text-xs uppercase tracking-widest mb-2 font-medium">
+            ストップウォッチ
+          </p>
+          <div className="text-center font-mono text-5xl font-bold text-white mb-5 tabular-nums tracking-tight select-none">
+            {fmt(display)}
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              onClick={running ? stop : start}
+              className={`py-3 rounded-xl font-bold text-sm transition-all active:scale-95 shadow-md ${
+                running
+                  ? 'bg-red-500 hover:bg-red-600 text-white shadow-red-900/30'
+                  : 'bg-orange-500 hover:bg-orange-600 text-white shadow-orange-900/30'
+              }`}
+            >
+              {running ? '⏹ STOP' : '▶ START'}
+            </button>
+            <button
+              onClick={reset}
+              className="py-3 rounded-xl bg-gray-700 hover:bg-gray-600 text-white text-sm font-medium transition-all active:scale-95"
+            >
+              ↺ リセット
+            </button>
+            <button
+              onClick={handleSet}
+              className="py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold transition-all active:scale-95 shadow-md shadow-blue-900/30"
+            >
+              ↓ セット
+            </button>
+          </div>
+          <p className="text-center text-gray-600 text-xs mt-3">
+            計測後「↓ セット」でタイムを自動入力
+          </p>
+        </div>
+      );
+    };
+
+    /* ═══════════════════════════════════════════════
+       記録フォーム
+    ═══════════════════════════════════════════════ */
+    const RecordForm = ({ members, events, onAdd, loading }) => {
+      const today = new Date().toISOString().split('T')[0];
+      const [form, setForm]   = useState({ memberId:'', eventId:'', date:today, time:'' });
+      const [err,  setErr]    = useState('');
+
+      const set = (k, v) => setForm(f => ({...f, [k]: v}));
+
+      const handleTimeSet = (val) => set('time', val);
+
+      const submit = async (e) => {
+        e.preventDefault();
+        if (!form.memberId || !form.eventId || !form.date || !form.time) {
+          setErr('すべての項目を入力してください');
+          return;
+        }
+        const t = parseFloat(form.time);
+        if (isNaN(t) || t <= 0) {
+          setErr('タイムは正の数値（例：12.34）を入力してください');
+          return;
+        }
+        setErr('');
+        try {
+          await onAdd({ ...form, time: t.toFixed(2) });
+          set('time', '');
+        } catch(ex) {
+          setErr(ex.message);
+        }
+      };
+
+      const noSetup = members.length === 0 || events.length === 0;
+
+      return (
+        <div className="space-y-4">
+          <Stopwatch onTimeSet={handleTimeSet} />
+
+          <form onSubmit={submit} className="bg-white rounded-2xl p-5 shadow-sm space-y-4">
+            <h3 className="font-bold text-gray-800">📝 タイムを記録する</h3>
+
+            {noSetup && (
+              <div className="bg-amber-50 border border-amber-200 text-amber-700 rounded-xl px-4 py-3 text-sm">
+                ⚙️ まず「設定」タブでメンバーと種目を追加してください
+              </div>
+            )}
+
+            {err && (
+              <div className="bg-red-50 border border-red-200 text-red-600 rounded-xl px-4 py-2 text-sm flex justify-between">
+                <span>⚠️ {err}</span>
+                <button type="button" onClick={() => setErr('')} className="ml-2 opacity-60 hover:opacity-100">✕</button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-gray-500 block mb-1.5">メンバー</label>
+                <select
+                  value={form.memberId}
+                  onChange={e => set('memberId', e.target.value)}
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-gray-50"
+                >
+                  <option value="">選択</option>
+                  {members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-gray-500 block mb-1.5">種目</label>
+                <select
+                  value={form.eventId}
+                  onChange={e => set('eventId', e.target.value)}
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-gray-50"
+                >
+                  <option value="">選択</option>
+                  {events.map(ev => <option key={ev.id} value={ev.id}>{ev.name}</option>)}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-gray-500 block mb-1.5">日付</label>
+                <input
+                  type="date"
+                  value={form.date}
+                  onChange={e => set('date', e.target.value)}
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-gray-50"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-gray-500 block mb-1.5">タイム（秒）</label>
+                <input
+                  type="tel"
+                  inputMode="decimal"
+                  value={form.time}
+                  onChange={e => set('time', e.target.value)}
+                  placeholder="例: 12.34"
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-gray-50 font-mono"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || noSetup}
+              className="w-full bg-orange-500 hover:bg-orange-600 active:scale-[.98] text-white font-bold py-4 rounded-xl text-base transition-all disabled:opacity-40 shadow-md shadow-orange-200"
+            >
+              {loading ? '⏳ 保存中...' : '🏀 記録を保存する'}
+            </button>
+          </form>
+        </div>
+      );
+    };
+
+    /* ═══════════════════════════════════════════════
+       履歴タブ
+    ═══════════════════════════════════════════════ */
+    const HistoryTab = ({ records, members, events, onUpdate, onDelete, loading }) => {
+      const [editId,   setEditId]   = useState(null);
+      const [editForm, setEditForm] = useState({});
+      const [delId,    setDelId]    = useState(null);
+      const [fMember,  setFMember]  = useState('');
+      const [fEvent,   setFEvent]   = useState('');
+
+      const getName = (arr, id) => arr.find(x => x.id === id)?.name || '(不明)';
+      const colorOf = (memberId) => {
+        const idx = members.findIndex(m => m.id === memberId);
+        return COLORS[idx >= 0 ? idx % COLORS.length : 0];
+      };
+
+      const filtered = records
+        .filter(r => !fMember || r.memberId === fMember)
+        .filter(r => !fEvent  || r.eventId  === fEvent)
+        .sort((a,b) => b.date.localeCompare(a.date) || parseFloat(a.time) - parseFloat(b.time));
+
+      const startEdit = (r) => {
+        setEditId(r.id);
+        setEditForm({ memberId: r.memberId, eventId: r.eventId, date: r.date, time: r.time });
+      };
+
+      const saveEdit = async () => {
+        await onUpdate({ ...editForm, id: editId });
+        setEditId(null);
+      };
+
+      if (records.length === 0) return (
+        <div className="text-center py-20 text-gray-400">
+          <div className="text-6xl mb-3">📋</div>
+          <p className="font-semibold">まだ記録がありません</p>
+          <p className="text-sm mt-1">「記録」タブで入力してみましょう！</p>
+        </div>
+      );
+
+      return (
+        <div className="space-y-3">
+          {/* フィルター */}
+          <div className="bg-white rounded-xl p-3 shadow-sm flex gap-2">
+            <select
+              value={fMember} onChange={e => setFMember(e.target.value)}
+              className="flex-1 text-sm border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none bg-gray-50"
+            >
+              <option value="">全メンバー</option>
+              {members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+            <select
+              value={fEvent} onChange={e => setFEvent(e.target.value)}
+              className="flex-1 text-sm border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none bg-gray-50"
+            >
+              <option value="">全種目</option>
+              {events.map(ev => <option key={ev.id} value={ev.id}>{ev.name}</option>)}
+            </select>
+          </div>
+
+          <p className="text-xs text-gray-400 px-1">{filtered.length}件の記録</p>
+
+          {filtered.map(r => {
+            const color = colorOf(r.memberId);
+            return (
+              <div key={r.id} className="bg-white rounded-2xl shadow-sm border-l-4 overflow-hidden" style={{borderLeftColor: color}}>
+                {editId === r.id ? (
+                  <div className="p-4 space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={editForm.memberId}
+                        onChange={e => setEditForm(f => ({...f, memberId: e.target.value}))}
+                        className="text-sm border rounded-lg px-2 py-1.5 bg-gray-50"
+                      >
+                        {members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                      </select>
+                      <select
+                        value={editForm.eventId}
+                        onChange={e => setEditForm(f => ({...f, eventId: e.target.value}))}
+                        className="text-sm border rounded-lg px-2 py-1.5 bg-gray-50"
+                      >
+                        {events.map(ev => <option key={ev.id} value={ev.id}>{ev.name}</option>)}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input type="date" value={editForm.date}
+                        onChange={e => setEditForm(f => ({...f, date: e.target.value}))}
+                        className="text-sm border rounded-lg px-2 py-1.5 bg-gray-50" />
+                      <input type="tel" inputMode="decimal" value={editForm.time}
+                        onChange={e => setEditForm(f => ({...f, time: e.target.value}))}
+                        placeholder="秒" className="text-sm border rounded-lg px-2 py-1.5 bg-gray-50 font-mono" />
+                    </div>
+                    <div className="flex gap-2">
+                      <button onClick={saveEdit} disabled={loading}
+                        className="flex-1 bg-blue-500 text-white text-sm py-2 rounded-lg font-bold disabled:opacity-40 active:scale-95 transition-all">
+                        💾 保存
+                      </button>
+                      <button onClick={() => setEditId(null)}
+                        className="flex-1 bg-gray-100 text-gray-600 text-sm py-2 rounded-lg active:scale-95 transition-all">
+                        キャンセル
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-4 flex justify-between items-center">
+                    <div>
+                      <div className="flex items-center gap-2 mb-0.5">
+                        <span className="font-bold text-gray-800 text-sm">{getName(members, r.memberId)}</span>
+                        <span className="text-xs px-2 py-0.5 rounded-full text-white font-medium" style={{backgroundColor: color}}>
+                          {getName(events, r.eventId)}
+                        </span>
+                      </div>
+                      <div className="text-xs text-gray-400 mb-0.5">{r.date}</div>
+                      <div className="text-2xl font-bold tabular-nums" style={{color}}>
+                        {parseFloat(r.time).toFixed(2)}<span className="text-sm font-normal text-gray-400 ml-0.5">秒</span>
+                      </div>
+                    </div>
+                    <div className="flex flex-col gap-1.5 items-end">
+                      <button onClick={() => startEdit(r)}
+                        className="text-xs px-3 py-1.5 rounded-lg border border-blue-200 text-blue-500 hover:bg-blue-50 active:scale-95 transition-all">
+                        ✏️ 編集
+                      </button>
+                      {delId === r.id ? (
+                        <div className="flex gap-1">
+                          <button onClick={async () => { await onDelete(r.id); setDelId(null); }}
+                            disabled={loading}
+                            className="text-xs px-2 py-1.5 rounded-lg bg-red-500 text-white disabled:opacity-40 active:scale-95 font-bold">
+                            削除確定
+                          </button>
+                          <button onClick={() => setDelId(null)}
+                            className="text-xs px-2 py-1.5 rounded-lg bg-gray-200 text-gray-500">
+                            ✕
+                          </button>
+                        </div>
+                      ) : (
+                        <button onClick={() => setDelId(r.id)}
+                          className="text-xs px-3 py-1.5 rounded-lg border border-red-200 text-red-400 hover:bg-red-50 active:scale-95 transition-all">
+                          🗑️ 削除
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      );
+    };
+
+    /* ═══════════════════════════════════════════════
+       グラフ（種目ごと）
+    ═══════════════════════════════════════════════ */
+    const EventChart = ({ event, records, members }) => {
+      const canvasRef = useRef(null);
+      const chartRef  = useRef(null);
+
+      const evRecs  = records.filter(r => r.eventId === event.id);
+      const dates   = [...new Set(evRecs.map(r => r.date))].sort();
+      const chartW  = Math.max(420, dates.length * 72);
+
+      useEffect(() => {
+        if (!canvasRef.current) return;
+        if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; }
+        if (evRecs.length === 0) return;
+
+        const memberIds = [...new Set(evRecs.map(r => r.memberId))];
+        const datasets  = memberIds.map(mid => {
+          const mIdx  = members.findIndex(m => m.id === mid);
+          const color = COLORS[mIdx >= 0 ? mIdx % COLORS.length : 0];
+          const mName = members.find(m => m.id === mid)?.name || mid;
+          const data  = dates.map(d => {
+            const dr = evRecs.filter(r => r.memberId === mid && r.date === d);
+            return dr.length ? Math.min(...dr.map(r => parseFloat(r.time))) : null;
+          });
+          return {
+            label: mName, data,
+            borderColor: color,
+            backgroundColor: color + '22',
+            pointBackgroundColor: color,
+            pointBorderColor: '#fff',
+            pointBorderWidth: 2,
+            pointRadius: 6,
+            pointHoverRadius: 9,
+            tension: 0.4,
+            spanGaps: true,
+          };
+        });
+
+        chartRef.current = new Chart(canvasRef.current, {
+          type: 'line',
+          data: { labels: dates, datasets },
+          options: {
+            responsive: false,
+            animation: { duration: 600 },
+            plugins: {
+              legend: { position: 'top', labels: { usePointStyle: true, padding: 16, font: { size: 12 } } },
+              tooltip: {
+                callbacks: {
+                  label: ctx => ` ${ctx.dataset.label}：${ctx.raw}秒`,
+                  title: ts => ts[0].label,
+                }
+              }
+            },
+            scales: {
+              x: {
+                grid: { color: '#f1f5f9' },
+                ticks: { font: { size: 11 }, maxRotation: 45 }
+              },
+              y: {
+                grid: { color: '#f1f5f9' },
+                ticks: { font: { size: 11 }, callback: v => `${v}秒` },
+                title: { display: true, text: 'タイム（秒）', font: { size: 11 }, color: '#94a3b8' }
+              }
+            }
+          }
+        });
+      }, [JSON.stringify(evRecs), JSON.stringify(members.map(m=>m.id))]);
+
+      useEffect(() => () => { if (chartRef.current) chartRef.current.destroy(); }, []);
+
+      return (
+        <div className="bg-white rounded-2xl p-4 shadow-sm">
+          <div className="flex justify-between items-center mb-3">
+            <h3 className="font-bold text-gray-800">{event.name}</h3>
+            <span className="text-xs text-gray-400 bg-gray-100 px-2 py-1 rounded-full">{evRecs.length}件</span>
+          </div>
+          {evRecs.length === 0 ? (
+            <p className="text-center text-gray-300 py-10 text-sm">まだ記録がありません</p>
+          ) : (
+            <div className="chart-scroll overflow-x-auto rounded-xl bg-slate-50 p-2">
+              <div style={{ width: chartW, height: 260 }}>
+                <canvas ref={canvasRef} width={chartW} height={260} />
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    /* ═══════════════════════════════════════════════
+       設定タブ
+    ═══════════════════════════════════════════════ */
+    const GAS_CODE = `// ═══════════════════════════════════════════════════════
+// バスケ練習記録 — Google Apps Script バックエンド
+// ═══════════════════════════════════════════════════════
+// 【使い方】
+// 1. Googleスプレッドシートを新規作成
+// 2. 「拡張機能」→「Apps Script」を開いてこのコードを貼り付け
+// 3. 「デプロイ」→「新しいデプロイ」→「ウェブアプリ」
+// 4. 実行ユーザー：自分、アクセス：全員 → デプロイ
+// 5. 表示されたURLをアプリの設定欄に貼り付ける
+// ═══════════════════════════════════════════════════════
+
+const SHEETS = { members:'Members', events:'Events', records:'Records' };
+
+function doGet(e) {
+  try {
+    const ss      = SpreadsheetApp.getActiveSpreadsheet();
+    const action  = e.parameter.action || 'getData';
+    const payload = e.parameter.payload ? JSON.parse(e.parameter.payload) : {};
+    let result;
+
+    switch (action) {
+      case 'getData':
+        result = {
+          members: getRows(ss, SHEETS.members),
+          events:  getRows(ss, SHEETS.events),
+          records: getRows(ss, SHEETS.records),
+        }; break;
+      case 'addMember':    result = addRow(ss, SHEETS.members, payload.member); break;
+      case 'addEvent':     result = addRow(ss, SHEETS.events,  payload.event);  break;
+      case 'addRecord':    result = addRow(ss, SHEETS.records, payload.record); break;
+      case 'updateRecord': result = updateRow(ss, SHEETS.records, payload.record); break;
+      case 'deleteRecord': result = deleteRow(ss, SHEETS.records, payload.id);  break;
+      case 'deleteMember': result = deleteRow(ss, SHEETS.members, payload.id);  break;
+      case 'deleteEvent':  result = deleteRow(ss, SHEETS.events,  payload.id);  break;
+      default: result = { error: 'Unknown action: ' + action };
+    }
+    return respond({ success: true, data: result });
+  } catch (err) {
+    return respond({ success: false, error: err.message });
+  }
+}
+
+// ─── シート読み込み ──────────────────────────────────
+function getRows(ss, name) {
+  const sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  if (sh.getLastRow() <= 1) return [];
+  const vals = sh.getDataRange().getValues();
+  const hdrs = vals[0];
+  return vals.slice(1)
+    .filter(r => r[0] !== '')
+    .map(r => Object.fromEntries(hdrs.map((h,i) => [h, String(r[i] ?? '')])));
+}
+
+// ─── 行の追加 ────────────────────────────────────────
+function addRow(ss, name, obj) {
+  const sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  if (sh.getLastRow() === 0) sh.appendRow(Object.keys(obj));
+  const hdrs = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  sh.appendRow(hdrs.map(h => obj[h] ?? ''));
+  return obj;
+}
+
+// ─── 行の更新 ────────────────────────────────────────
+function updateRow(ss, name, obj) {
+  const sh   = ss.getSheetByName(name);
+  if (!sh) return { error: 'Sheet not found' };
+  const vals = sh.getDataRange().getValues();
+  const hdrs = vals[0];
+  const idIdx = hdrs.indexOf('id');
+  for (let i = 1; i < vals.length; i++) {
+    if (String(vals[i][idIdx]) === String(obj.id)) {
+      sh.getRange(i+1, 1, 1, hdrs.length)
+        .setValues([hdrs.map(h => obj[h] !== undefined ? obj[h] : vals[i][hdrs.indexOf(h)])]);
+      return obj;
+    }
+  }
+  return { error: 'Record not found' };
+}
+
+// ─── 行の削除 ────────────────────────────────────────
+function deleteRow(ss, name, id) {
+  const sh   = ss.getSheetByName(name);
+  if (!sh) return { error: 'Sheet not found' };
+  const vals = sh.getDataRange().getValues();
+  const idIdx = vals[0].indexOf('id');
+  for (let i = 1; i < vals.length; i++) {
+    if (String(vals[i][idIdx]) === String(id)) {
+      sh.deleteRow(i + 1);
+      return { deleted: true };
+    }
+  }
+  return { error: 'Not found' };
+}
+
+// ─── レスポンス生成 ──────────────────────────────────
+function respond(data) {
+  const o = ContentService.createTextOutput(JSON.stringify(data));
+  o.setMimeType(ContentService.MimeType.JSON);
+  return o;
+}`;
+
+    const SettingsTab = ({
+      gasUrl, onGasUrlSave,
+      members, events,
+      onAddMember, onDeleteMember,
+      onAddEvent,  onDeleteEvent,
+      loading,
+    }) => {
+      const [urlDraft,   setUrlDraft]   = useState(gasUrl);
+      const [newMember,  setNewMember]  = useState('');
+      const [newEvent,   setNewEvent]   = useState('');
+      const [codeCopied, setCodeCopied] = useState(false);
+
+      const copyCode = async () => {
+        try {
+          await navigator.clipboard.writeText(GAS_CODE);
+          setCodeCopied(true);
+          setTimeout(() => setCodeCopied(false), 2000);
+        } catch { /* fallback: select text */ }
+      };
+
+      const addMember = () => {
+        if (newMember.trim()) { onAddMember(newMember.trim()); setNewMember(''); }
+      };
+      const addEvent = () => {
+        if (newEvent.trim()) { onAddEvent(newEvent.trim()); setNewEvent(''); }
+      };
+
+      return (
+        <div className="space-y-5 pb-4">
+
+          {/* ── GAS URL ── */}
+          <div className="bg-white rounded-2xl p-5 shadow-sm">
+            <h3 className="font-bold text-gray-800 mb-1">🔗 Google Apps Script URL</h3>
+            <p className="text-xs text-gray-400 mb-3">スプレッドシートと接続するためのURLを入力します</p>
+            <textarea
+              value={urlDraft}
+              onChange={e => setUrlDraft(e.target.value)}
+              rows={3}
+              placeholder="https://script.google.com/macros/s/..."
+              className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-orange-400 bg-gray-50 resize-none"
+            />
+            <button
+              onClick={() => onGasUrlSave(urlDraft.trim())}
+              className="mt-2 w-full bg-orange-500 hover:bg-orange-600 text-white font-bold py-3 rounded-xl text-sm transition-all active:scale-[.98]"
+            >
+              💾 保存して接続する
+            </button>
+            {gasUrl && (
+              <p className="text-xs text-green-600 mt-2 text-center">✅ 接続済み</p>
+            )}
+          </div>
+
+          {/* ── メンバー ── */}
+          <div className="bg-white rounded-2xl p-5 shadow-sm">
+            <h3 className="font-bold text-gray-800 mb-3">👤 メンバー管理</h3>
+            <div className="space-y-2 mb-3 max-h-48 overflow-y-auto">
+              {members.length === 0 && (
+                <p className="text-sm text-gray-300 text-center py-3">メンバーがいません</p>
+              )}
+              {members.map((m, i) => (
+                <div key={m.id} className="flex items-center gap-2 py-1">
+                  <div className="w-3 h-3 rounded-full flex-shrink-0" style={{backgroundColor: COLORS[i % COLORS.length]}} />
+                  <span className="flex-1 text-sm text-gray-700">{m.name}</span>
+                  <button
+                    onClick={() => onDeleteMember(m.id)}
+                    disabled={loading}
+                    className="text-red-400 hover:text-red-600 text-xs px-2 py-1 rounded-lg hover:bg-red-50 disabled:opacity-30 transition-all"
+                  >
+                    削除
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newMember}
+                onChange={e => setNewMember(e.target.value)}
+                onKeyPress={e => e.key === 'Enter' && addMember()}
+                placeholder="名前を入力（例：田中）"
+                className="flex-1 border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-gray-50"
+              />
+              <button
+                onClick={addMember}
+                disabled={loading || !newMember.trim()}
+                className="bg-orange-500 text-white px-4 rounded-xl text-sm font-bold disabled:opacity-40 hover:bg-orange-600 active:scale-95 transition-all"
+              >
+                追加
+              </button>
+            </div>
+          </div>
+
+          {/* ── 種目 ── */}
+          <div className="bg-white rounded-2xl p-5 shadow-sm">
+            <h3 className="font-bold text-gray-800 mb-3">🏃 種目管理</h3>
+            <div className="space-y-2 mb-3 max-h-48 overflow-y-auto">
+              {events.length === 0 && (
+                <p className="text-sm text-gray-300 text-center py-3">種目がありません</p>
+              )}
+              {events.map(ev => (
+                <div key={ev.id} className="flex items-center gap-2 py-1">
+                  <span className="text-gray-400 text-sm">▸</span>
+                  <span className="flex-1 text-sm text-gray-700">{ev.name}</span>
+                  <button
+                    onClick={() => onDeleteEvent(ev.id)}
+                    disabled={loading}
+                    className="text-red-400 hover:text-red-600 text-xs px-2 py-1 rounded-lg hover:bg-red-50 disabled:opacity-30 transition-all"
+                  >
+                    削除
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newEvent}
+                onChange={e => setNewEvent(e.target.value)}
+                onKeyPress={e => e.key === 'Enter' && addEvent()}
+                placeholder="例：フリースロー、3Pシュート"
+                className="flex-1 border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-gray-50"
+              />
+              <button
+                onClick={addEvent}
+                disabled={loading || !newEvent.trim()}
+                className="bg-orange-500 text-white px-4 rounded-xl text-sm font-bold disabled:opacity-40 hover:bg-orange-600 active:scale-95 transition-all"
+              >
+                追加
+              </button>
+            </div>
+          </div>
+
+          {/* ── セットアップガイド ── */}
+          <div className="bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-100 rounded-2xl p-5">
+            <h3 className="font-bold text-blue-900 mb-3">📖 初回セットアップ手順</h3>
+            <ol className="text-sm text-blue-800 space-y-2.5">
+              <li className="flex gap-2"><span className="font-bold text-blue-400 flex-shrink-0">①</span>Googleスプレッドシートを新規作成する</li>
+              <li className="flex gap-2"><span className="font-bold text-blue-400 flex-shrink-0">②</span>「拡張機能」→「Apps Script」を開く</li>
+              <li className="flex gap-2"><span className="font-bold text-blue-400 flex-shrink-0">③</span>下のコードをコピーして貼り付け、保存（Ctrl+S）する</li>
+              <li className="flex gap-2"><span className="font-bold text-blue-400 flex-shrink-0">④</span>「デプロイ」→「新しいデプロイ」→「ウェブアプリ」を選択</li>
+              <li className="flex gap-2"><span className="font-bold text-blue-400 flex-shrink-0">⑤</span>「実行ユーザー：自分」「アクセス：全員」を選択してデプロイ</li>
+              <li className="flex gap-2"><span className="font-bold text-blue-400 flex-shrink-0">⑥</span>表示されたURLを上の欄に貼り付けて「保存して接続」をクリック</li>
+              <li className="flex gap-2"><span className="font-bold text-blue-400 flex-shrink-0">⑦</span>GitHub PagesなどでこのHTMLを公開すれば全員が同じURLでアクセスできます！</li>
+            </ol>
+
+            <details className="mt-4">
+              <summary className="cursor-pointer select-none">
+                <span className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold px-4 py-2 rounded-xl transition-all active:scale-95">
+                  📋 Apps Scriptのコードを表示
+                </span>
+              </summary>
+              <div className="mt-3 relative">
+                <button
+                  onClick={copyCode}
+                  className="absolute top-2 right-2 bg-gray-700 hover:bg-gray-600 text-white text-xs px-3 py-1.5 rounded-lg transition-all z-10"
+                >
+                  {codeCopied ? '✅ コピー済み' : '📋 コピー'}
+                </button>
+                <pre className="bg-gray-950 text-green-300 text-xs p-4 rounded-xl overflow-x-auto whitespace-pre font-mono leading-relaxed max-h-80 overflow-y-auto">
+                  {GAS_CODE}
+                </pre>
+              </div>
+            </details>
+          </div>
+        </div>
+      );
+    };
+
+    /* ═══════════════════════════════════════════════
+       メインアプリ
+    ═══════════════════════════════════════════════ */
+    const App = () => {
+      const [gasUrl,   setGasUrl]   = useState(() => localStorage.getItem('bball_gasUrl') || '');
+      const [members,  setMembers]  = useState([]);
+      const [events,   setEvents]   = useState([]);
+      const [records,  setRecords]  = useState([]);
+      const [loading,  setLoading]  = useState(false);
+      const [syncing,  setSyncing]  = useState(false);
+      const [error,    setError]    = useState('');
+      const [toast,    setToast]    = useState('');
+      const [activeTab, setActiveTab] = useState('record');
+
+      const showToast = (msg) => {
+        setToast(msg);
+        setTimeout(() => setToast(''), 3200);
+      };
+
+      /* ── データ読み込み ── */
+      const loadData = useCallback(async (silent = false) => {
+        if (!gasUrl) return;
+        if (!silent) setSyncing(true);
+        setError('');
+        try {
+          const data = await callGas(gasUrl, 'getData');
+          setMembers(data.members || []);
+          setEvents(data.events   || []);
+          setRecords(data.records || []);
+          if (!silent) showToast('🔄 データを更新しました');
+        } catch(ex) {
+          setError('読み込み失敗: ' + ex.message);
+        } finally {
+          setSyncing(false);
+        }
+      }, [gasUrl]);
+
+      useEffect(() => { if (gasUrl) loadData(true); }, [gasUrl]);
+
+      /* ── GAS URL 保存 ── */
+      const saveGasUrl = (url) => {
+        setGasUrl(url);
+        localStorage.setItem('bball_gasUrl', url);
+        // Immediately load data with new URL
+        if (url) {
+          callGas(url, 'getData').then(data => {
+            setMembers(data.members || []);
+            setEvents(data.events   || []);
+            setRecords(data.records || []);
+            showToast('✅ 接続しました！');
+          }).catch(ex => setError('接続失敗: ' + ex.message));
+        }
+      };
+
+      /* ── メンバー追加 ── */
+      const handleAddMember = async (name) => {
+        if (!gasUrl) { setError('URLを先に設定してください'); return; }
+        setLoading(true);
+        try {
+          const m = { id: genId(), name };
+          await callGas(gasUrl, 'addMember', { member: m });
+          setMembers(prev => [...prev, m]);
+          showToast(`👤 ${name} を追加しました`);
+        } catch(ex) { setError(ex.message); } finally { setLoading(false); }
+      };
+
+      /* ── メンバー削除 ── */
+      const handleDeleteMember = async (id) => {
+        if (!gasUrl) return;
+        setLoading(true);
+        try {
+          await callGas(gasUrl, 'deleteMember', { id });
+          setMembers(prev => prev.filter(m => m.id !== id));
+          showToast('🗑️ メンバーを削除しました');
+        } catch(ex) { setError(ex.message); } finally { setLoading(false); }
+      };
+
+      /* ── 種目追加 ── */
+      const handleAddEvent = async (name) => {
+        if (!gasUrl) { setError('URLを先に設定してください'); return; }
+        setLoading(true);
+        try {
+          const ev = { id: genId(), name };
+          await callGas(gasUrl, 'addEvent', { event: ev });
+          setEvents(prev => [...prev, ev]);
+          showToast(`🏃 「${name}」を追加しました`);
+        } catch(ex) { setError(ex.message); } finally { setLoading(false); }
+      };
+
+      /* ── 種目削除 ── */
+      const handleDeleteEvent = async (id) => {
+        if (!gasUrl) return;
+        setLoading(true);
+        try {
+          await callGas(gasUrl, 'deleteEvent', { id });
+          setEvents(prev => prev.filter(ev => ev.id !== id));
+          showToast('🗑️ 種目を削除しました');
+        } catch(ex) { setError(ex.message); } finally { setLoading(false); }
+      };
+
+      /* ── 記録追加（ベストタイム判定あり） ── */
+      const handleAddRecord = async (formData) => {
+        if (!gasUrl) { setError('URLを先に設定してください'); return; }
+        setLoading(true);
+        try {
+          const rec = { id: genId(), ...formData };
+          await callGas(gasUrl, 'addRecord', { record: rec });
+
+          // ベストタイム判定
+          const prev = records
+            .filter(r => r.memberId === formData.memberId && r.eventId === formData.eventId)
+            .map(r => parseFloat(r.time));
+          const newTime = parseFloat(formData.time);
+          const isBest  = prev.length === 0 || newTime < Math.min(...prev);
+
+          setRecords(p => [...p, rec]);
+
+          if (isBest) {
+            fireConfetti();
+            const mName = members.find(m => m.id === formData.memberId)?.name || '';
+            showToast(`🎉 ${mName} のベストタイム更新！`);
+          } else {
+            showToast('✅ 記録を保存しました');
+          }
+        } catch(ex) { setError(ex.message); } finally { setLoading(false); }
+      };
+
+      /* ── 記録更新 ── */
+      const handleUpdateRecord = async (updated) => {
+        if (!gasUrl) return;
+        setLoading(true);
+        try {
+          await callGas(gasUrl, 'updateRecord', { record: updated });
+          setRecords(prev => prev.map(r => r.id === updated.id ? {...r, ...updated} : r));
+          showToast('✅ 記録を更新しました');
+        } catch(ex) { setError(ex.message); } finally { setLoading(false); }
+      };
+
+      /* ── 記録削除 ── */
+      const handleDeleteRecord = async (id) => {
+        if (!gasUrl) return;
+        setLoading(true);
+        try {
+          await callGas(gasUrl, 'deleteRecord', { id });
+          setRecords(prev => prev.filter(r => r.id !== id));
+          showToast('🗑️ 記録を削除しました');
+        } catch(ex) { setError(ex.message); } finally { setLoading(false); }
+      };
+
+      const tabs = [
+        { id: 'record',   label: '記録',   icon: '📝' },
+        { id: 'history',  label: '履歴',   icon: '📋' },
+        { id: 'charts',   label: 'グラフ', icon: '📊' },
+        { id: 'settings', label: '設定',   icon: '⚙️' },
+      ];
+
+      return (
+        <div className="min-h-screen bg-slate-100">
+
+          {/* ヘッダー */}
+          <div className="bg-gradient-to-r from-gray-900 via-gray-800 to-gray-900 text-white px-4 pt-8 pb-16 shadow-xl">
+            <div className="max-w-lg mx-auto flex justify-between items-center">
+              <div>
+                <h1 className="text-2xl font-black tracking-tight">🏀 バスケ練習記録</h1>
+                <p className="text-gray-400 text-xs mt-1">
+                  {gasUrl
+                    ? (syncing ? '🔄 同期中...' : `📊 ${records.length}件の記録 · ${members.length}人 · ${events.length}種目`)
+                    : '⚠️ 設定タブでURLを登録してください'
+                  }
+                </p>
+              </div>
+              <button
+                onClick={() => loadData()}
+                disabled={syncing || !gasUrl}
+                className="w-10 h-10 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 active:scale-95 transition-all disabled:opacity-30 text-lg"
+                title="データを最新に更新"
+              >
+                {syncing ? '⏳' : '🔄'}
+              </button>
+            </div>
+          </div>
+
+          {/* メインコンテンツ */}
+          <div className="max-w-lg mx-auto -mt-10 px-4 pb-28">
+
+            {/* エラー表示 */}
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 rounded-2xl px-4 py-3 mb-4 text-sm flex justify-between items-start shadow-sm">
+                <span>⚠️ {error}</span>
+                <button onClick={() => setError('')} className="ml-3 opacity-50 hover:opacity-100 flex-shrink-0">✕</button>
+              </div>
+            )}
+
+            {activeTab === 'record' && (
+              <RecordForm
+                members={members}
+                events={events}
+                onAdd={handleAddRecord}
+                loading={loading}
+              />
+            )}
+
+            {activeTab === 'history' && (
+              <HistoryTab
+                records={records}
+                members={members}
+                events={events}
+                onUpdate={handleUpdateRecord}
+                onDelete={handleDeleteRecord}
+                loading={loading}
+              />
+            )}
+
+            {activeTab === 'charts' && (
+              <div className="space-y-4">
+                {events.length === 0 ? (
+                  <div className="text-center py-20 text-gray-400">
+                    <div className="text-6xl mb-3">📊</div>
+                    <p className="font-semibold">種目がまだありません</p>
+                    <p className="text-sm mt-1">「設定」で種目を追加してください</p>
+                  </div>
+                ) : (
+                  events.map(ev => (
+                    <EventChart
+                      key={ev.id}
+                      event={ev}
+                      records={records}
+                      members={members}
+                    />
+                  ))
+                )}
+              </div>
+            )}
+
+            {activeTab === 'settings' && (
+              <SettingsTab
+                gasUrl={gasUrl}
+                onGasUrlSave={saveGasUrl}
+                members={members}
+                events={events}
+                onAddMember={handleAddMember}
+                onDeleteMember={handleDeleteMember}
+                onAddEvent={handleAddEvent}
+                onDeleteEvent={handleDeleteEvent}
+                loading={loading}
+              />
+            )}
+          </div>
+
+          {/* ボトムナビ */}
+          <div className="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur border-t border-gray-100 shadow-2xl">
+            <div className="max-w-lg mx-auto flex safe-area-pb">
+              {tabs.map(tab => (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex-1 flex flex-col items-center py-3 gap-0.5 transition-colors ${
+                    activeTab === tab.id ? 'text-orange-500' : 'text-gray-400 hover:text-gray-600'
+                  }`}
+                >
+                  <span className="text-xl leading-none">{tab.icon}</span>
+                  <span className="text-xs font-semibold">{tab.label}</span>
+                  {activeTab === tab.id && (
+                    <div className="w-4 h-0.5 rounded-full bg-orange-500 mt-0.5" />
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* トースト通知 */}
+          {toast && (
+            <div className="toast-anim fixed top-5 left-1/2 -translate-x-1/2 bg-gray-900/95 text-white px-5 py-3 rounded-full text-sm font-semibold shadow-2xl z-50 whitespace-nowrap max-w-xs text-center">
+              {toast}
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
