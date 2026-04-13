@@ -663,7 +663,24 @@ function respond(data) {
               💾 保存して接続する
             </button>
             {gasUrl && (
-              <p className="text-xs text-green-600 mt-2 text-center">✅ 接続済み</p>
+              <div className="mt-3 space-y-2">
+                <p className="text-xs text-green-600 text-center font-medium">✅ 接続済み</p>
+                <button
+                  onClick={() => {
+                    const shareUrl = window.location.origin + window.location.pathname
+                      + '?gas=' + encodeURIComponent(gasUrl);
+                    navigator.clipboard.writeText(shareUrl)
+                      .then(() => alert('📋 共有リンクをコピーしました！\nスマホやチームメンバーに送ってください。\n\n' + shareUrl))
+                      .catch(() => prompt('このURLをコピーして送ってください：', shareUrl));
+                  }}
+                  className="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-2.5 rounded-xl text-sm transition-all active:scale-[.98] flex items-center justify-center gap-2"
+                >
+                  📲 スマホ用「共有リンク」をコピー
+                </button>
+                <p className="text-xs text-gray-400 text-center">
+                  このリンクを開けばスマホでも自動接続されます
+                </p>
+              </div>
             )}
           </div>
 
@@ -787,7 +804,19 @@ function respond(data) {
        メインアプリ
     ═══════════════════════════════════════════════ */
     const App = () => {
-      const [gasUrl,   setGasUrl]   = useState(() => localStorage.getItem('bball_gasUrl') || '');
+      const [gasUrl,   setGasUrl]   = useState(() => {
+        // URLパラメータ ?gas=... があればそちらを優先（スマホ共有リンク用）
+        const params  = new URLSearchParams(window.location.search);
+        const urlParam = params.get('gas');
+        if (urlParam) {
+          localStorage.setItem('bball_gasUrl', urlParam);
+          // URLをきれいにする（パラメータを消す）
+          const clean = window.location.pathname + window.location.hash;
+          window.history.replaceState({}, '', clean);
+          return urlParam;
+        }
+        return localStorage.getItem('bball_gasUrl') || '';
+      });
       const [members,  setMembers]  = useState([]);
       const [events,   setEvents]   = useState([]);
       const [records,  setRecords]  = useState([]);
